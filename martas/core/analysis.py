@@ -380,7 +380,7 @@ class MartasAnalysis(object):
 
         data = DataStream()
         selectedsensor = ''
-        sel_sr = 9999
+        sel_sr = 99999
         for dataid in datadict:
             if debug:
                 print (" _data_from_db: part (b) - scanning {}".format(dataid))
@@ -404,12 +404,15 @@ class MartasAnalysis(object):
                     print(" _data_from_db: part (c) now checking whether the timerange is fitting to {} - {}".format(starttime,endtime))
                 if len(data) > 0:
                     st, et = data.timerange()
+                    boundary = 3600
+                    if sel_sr > boundary:
+                        boundary = sel_sr
                     if starttime:
-                        # assume everything within oe hour to be OK
-                        if np.abs((starttime - st).total_seconds()) < 3600:
+                        # assume everything within one hour or within samplingrate distance if larger to be OK
+                        if np.abs((starttime - st).total_seconds()) < boundary:
                             success = True
                     if endtime:
-                        if np.abs((endtime - et).total_seconds()) < 3600:
+                        if np.abs((endtime - et).total_seconds()) < boundary:
                             success = True
                     if debug:
                         print ("      -> Starttime {}, Endtime {}, Success {}".format(st, et,success))
@@ -937,14 +940,17 @@ class MartasAnalysis(object):
             publevel = 2
             variosource = {'db' : prim_v}
             scalarsource = {'db' : prim_s}
-            vario = self.adjust_vario(variosource, basemode='constant', flagfile=None, drop_flagged=True, bc=True,
+            if endtime < datetime.now()-timedelta(days=2):
+                variosource = {'file' : os.path.join(base,"archive",station.upper(),prim_v[:-5],prim_v,"*")}
+                scalarsource = {'file' : os.path.join(base,"archive",station.upper(),prim_s[:-5],prim_s,"*")}
+            vario = self.adjust_vario(variosource, basemode='constant', starttime=starttime, endtime=endtime, flagfile=None, drop_flagged=True, bc=True,
                                       basefile=basefile, basestart=basestart, baseend=baseend, debug=debug)
-            scalar = self.adjust_scalar(scalarsource, flagfile=None, debug=debug)
+            scalar = self.adjust_scalar(scalarsource, starttime=starttime, endtime=endtime, flagfile=None, debug=debug)
         elif runmode == 'quasidefinitive':
             # Check if new flags are available since last run (or whether data has been checked by an observer)
             publevel = 3
-            variosource = {'file' : os.path.join(base,prim_v[:-5],prim_v)}
-            scalarsource = {'file' : os.path.join(base,prim_s[:-5],prim_s)}
+            variosource = {'file' : os.path.join(base,"archive",station.upper(),prim_v[:-5],prim_v,"*")}
+            scalarsource = {'file' : os.path.join(base,"archive",station.upper(),prim_s[:-5],prim_s,"*")}
             vario = self.adjust_vario(variosource, basemode='function', starttime=starttime, endtime=endtime, flagfile=None, drop_flagged=True, bc=True,
                                       basefile=basefile, basestart=basestart, baseend=baseend, debug=debug)
             scalar = self.adjust_scalar(scalarsource, starttime=starttime, endtime=endtime, flagfile=None, debug=debug)
@@ -1413,6 +1419,7 @@ class MartasAnalysis(object):
                 hsc = sc.copy()
                 if debug:
                     print (" - adding high resolution data to result")
+                hsc = hsc.resample(['f'],period=sr)
                 result[sr] = hsc
             if 0.8 < sr < 58:
                 if debug:
@@ -1474,11 +1481,12 @@ class MartasStatus(object):
         if not statuselem:
             statuselem = {}
         if not endtime:
-            endtime = datetime.now(timezone.utc).replace(tzinfo=None)
+            # eventually also get future data i.e. for K nowcasts
+            endtime = datetime.now(timezone.utc).replace(tzinfo=None)+timedelta(hours=3)
         ndata = DataStream()
         source = statuselem.get('source','')
         key = statuselem.get('key','x')
-        trange = statuselem.get('trange', 30)
+        trange = statuselem.get('range', 30)
         mode = statuselem.get('mode',"mean")
         result = statuselem.copy()
         active = 0
@@ -1486,6 +1494,7 @@ class MartasStatus(object):
         value_min = 0
         value_max = 0
         uncert = 0
+        starttime = None
         startload = endtime - timedelta(hours=maxcoverage) # get two days of data at maximum
         newendtime = endtime  # will be changes for mode "last"
         ok = True
@@ -1493,69 +1502,37 @@ class MartasStatus(object):
             maan = MartasAnalysis(config=self.config)
             data = maan.get_marcos_data(source, starttime=startload, endtime=endtime, config=self.config,
                             debug=debug)
-            enddata = data.end()
-            starttime = enddata - timedelta(minutes=trange)
-            data = data.trim(starttime=starttime, endtime=enddata) # get the real last recorded range
             ndata = data._drop_nans(key)
-            cleandata = ndata._get_column(key)
-            """
-            # check what happens if no data is present or no valid data is found
-            if source.find('/') > -1:
-                if debug:
-                    print("Reading data: found path or url:", source, starttime, endtime)
-                try:
-                    fdata = read(source, starttime=starttime, endtime=endtime)
-                except:
-                    if debug:
-                        print("Just try to load at least the current day")
-                    fbdate = endtime.strftime("%Y-%m-%d")
-                    source = source.replace("*", "*" + fbdate)
-                    fdata = read(source)
-                if debug:
-                    print(" - found {} datapoints".format(fdata.length()[0]))
-                ndata = fdata._drop_nans(key)
-                if debug:
-                    print(" - dropped nans -> remaining datapoints: {}".format(ndata.length()[0]))
+            if len(ndata) > 0:
+                enddata = ndata.end()
+                starttime = enddata - timedelta(minutes=trange)
+                ndata = ndata.trim(starttime=starttime) # get the real last recorded range
                 cleandata = ndata._get_column(key)
+                newendtime = ndata.end()
                 if debug:
-                    print(" - got key", key)
-                    # print (fdata.ndarray[0])
-                if debug:
-                    print(" - Done")
-            else:
-                if debug:
-                    print("Reading data: accessing database table")
-                ddata = self.db.read(source, starttime=starttime, endtime=endtime)
-                if debug and len(ddata) > 0:
-                    print(" -> reading done: got {} datapoints for {}".format(len(ddata), key))
-                ndata = ddata._drop_nans(key)
-                cleandata = ndata._get_column(key)
-            """
-            newendtime = ndata.end()
-            if debug:
-                print(" -> {} datapoints remaining after cleaning NaN".format(len(cleandata)))
-                #print("Cleandata", cleandata)
-            if len(cleandata) > 0 and not isnan(cleandata[0]):
-                value_min = np.min(cleandata)
-                value_max = np.max(cleandata)
-                uncert = np.std(cleandata)
-                if mode == "median":
-                    value = np.median(cleandata)
-                elif mode == "min":
-                    value = value_min
-                elif mode == "max":
-                    value = value_max
-                elif mode == "std":
-                    value = np.std(cleandata)
-                elif mode == "gradient":
-                    gr = np.gradient(cleandata)
-                    value = np.mean(gr)
-                elif mode == "last":  # if mode.startswith(last) allow last1, last2 etc
-                    value = cleandata[-1]
-                    endtime = newendtime
-                else:  # mode == mean
-                    value = np.mean(cleandata)
-                active = 1
+                    print(" -> {} datapoints remaining after cleaning NaN".format(len(cleandata)))
+                    #print("Cleandata", cleandata)
+                if len(cleandata) > 0 and not isnan(cleandata[0]):
+                    value_min = np.min(cleandata)
+                    value_max = np.max(cleandata)
+                    uncert = np.std(cleandata)
+                    if mode == "median":
+                        value = np.median(cleandata)
+                    elif mode == "min":
+                        value = value_min
+                    elif mode == "max":
+                        value = value_max
+                    elif mode == "std":
+                        value = np.std(cleandata)
+                    elif mode == "gradient":
+                        gr = np.gradient(cleandata)
+                        value = np.mean(gr)
+                    elif mode == "last":  # if mode.startswith(last) allow last1, last2 etc
+                        value = cleandata[-1]
+                        endtime = newendtime
+                    else:  # mode == mean
+                        value = np.mean(cleandata)
+                    active = 1
 
         # get existing statusdict info and use
 
@@ -1566,6 +1543,8 @@ class MartasStatus(object):
         result['min'] = value_min
         result['max'] = value_max
         result['uncert'] = uncert
+        if not starttime:
+            starttime = startload
         result['starttime'] = starttime
         result['endtime'] = endtime
         if not result.get('lonitude'):

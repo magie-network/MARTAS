@@ -70,20 +70,52 @@ class TestArchive(unittest.TestCase):
         dl = archive.create_datelist(startdate='', depth=10, debug=True)
         self.assertEqual(len(dl), 10)
 
-    #def test_create_data_selectionlist(self):
-    #    dt = archive.create_data_selectionlist(blacklist=None, debug=False)
-    #    self.assertEqual(ar[1],11)
+    def test_create_data_selectionlist(self):
+        sql = archive.create_data_selectionlist(blacklist=None, debug=True)
+        test = sql.split()
+        self.assertEqual(test[0],"SELECT")
 
-    #def test_get_data_dictionary(self):
-    #    cfg = archive.get_data_dictionary(db,sql,debug=False)
-    #    self.assertEqual(cfg.get("station"),"myhome")
+    def test_get_data_dictionary(self):
+        conn = database.DataBank(host='localhost', user=mpcred.lc('cobsdb', 'user'),
+                                 password=mpcred.lc('cobsdb', 'passwd'), database='cobsdb')
+        sql = archive.create_data_selectionlist(blacklist=None, debug=False)
+        cfg = archive.get_data_dictionary(conn,sql,debug=True)
+        self.assertIsInstance(cfg, dict)
 
-    #def test_get_parameter(self):
-    #    sens = archive.get_parameter(plist, debug=False)
-    #    self.assertEqual(sens,[])
+    def test_chunked_delete(self):
+        conn = database.DataBank(host='localhost', user=mpcred.lc('cobsdb', 'user'),
+                                 password=mpcred.lc('cobsdb', 'passwd'), database='cobsdb')
+        data = create_teststream()
+        data.header['DataID'] = 'Test_0002_0001_0001'
+        data.header['StationID'] = 'TST'
+        dataid = data.header.get('DataID')
+        sr = data.samplingrate()
+        #print (dataid, sr)
+        conn.write(data)
+        succ = archive.chunked_delete(conn, dataid, sr, 10, chunk_size=5000)
+        self.assertTrue(succ)
 
-    #def test_validtimerange(self):
-    #    archive.validtimerange(timetuple, mintime, maxtime, debug=False)
+    def test_get_parameter(self):
+        confpath = os.path.abspath(os.path.join(os.path.dirname(__file__),'..','conf','archive.cfg'))
+        config = mameth.get_conf(confpath)
+        para = [
+                    config.get('defaultdepth'),
+                    config.get('archiveformat'),
+                    config.get('writearchive'),
+                    config.get('applyflags'),
+                    config.get('cleandb'),
+                    config.get('cleanratio')
+                ]
+        depth, fo, wa, af, cdb, ratio = archive.get_parameter(para)
+        self.assertEqual(depth,2)
+
+    def test_validtimerange(self):
+        dl = archive.create_datelist(startdate='', depth=10, debug=False)
+        mintime = datetime.strftime(datetime.now()-timedelta(days=3), "%Y-%m-%d")
+        maxtime = datetime.strftime(datetime.now()-timedelta(days=2), "%Y-%m-%d")
+        succ = archive.validtimerange(dl, mintime, maxtime, debug=True)
+        self.assertTrue(succ)
+
 
 class TestBasevalue(unittest.TestCase):
     """
@@ -243,9 +275,25 @@ class TestFileDownload(unittest.TestCase):
         datelist = file_download.get_datelist(config=config,current=current,debug=False)
         filelist = file_download.create_transfer_list(config=config, datelist=datelist, debug=True)
         self.assertTrue(isinstance(filelist, (list,tuple)))
+        # in this test filelist will be empty - lets try some real data if a credentials are available (on my machine
+        testcred = "test"
+        if mpcred.fc(testcred):
+            print("Running real copy test - with local directory and scp")
+            print("--------------------------------------------------------------")
+            config['sourcecredentials'] = testcred
+            config['protocol'] = 'scp'
+            config['sourcedatapath'] = '/srv/mqtt'
+            config['writedatabase'] =  'False'
+            config['walksubdirs'] = 'True'
+            config['archivepath'] = '/tmp/my test/archive'
+            config, success = file_download.check_configuration(config=config, debug=False)
+            datelist = ['2026-07-20']
+            print (config)
+            filelist = file_download.create_transfer_list(config=config, datelist=datelist, debug=False)
+            localpathlist = file_download.obtain_data_files(config=config, filelist=filelist, debug=True)
+            self.assertTrue(isinstance(localpathlist, (list, tuple)))
 
-    # missing are file_download.obtain_data_files(config=None,filelist=None,debug=False)
-    # and file_download.write_data(config=None,localpathlist=None,debug=False)
+    # still to test: file_download.write_data(config=None,localpathlist=None,debug=False)
 
 
 class TestFilter(unittest.TestCase):

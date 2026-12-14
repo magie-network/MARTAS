@@ -2,6 +2,41 @@ MARTAS provides tools and libraries for data acquisition
 and collection from many different sources.
 -------------------------------------------------
 
+####v<2.0.3>, <2027-12-04> --
+
+v2.0.3 fixes:
+    - file_download and archive: correctly consider paths with space
+
+v2.0.3 additions:
+    - included REST API to access data on a MARCOS collector (check manual 5.7)
+    - improved archive for speed and prevent locking of database while archiving
+    - improved db_truncate to prevent locking of database while cleaning up
+
+v2.0.3 general:
+    - sections 5 and 8 of the docs have been rewritten
+    - acquisition and collector jobs can (and should) be run as systemd processes
+
+
+####v<2.0.2>, <2026-11-17> --
+
+v2.0.2 fixes:
+    - file_download: prevent to submit ssh-banner
+    - GSM19/90: corrected issue with wrong date submission
+    - analysis.py - status relevant error are corrected
+    - mqttcredentials vs mqttcred in configuration files
+    - selected non-default backup path accepted
+    - switched from multiprocssing.Process to threading.Thread for websocket collector display
+
+v2.0.2 additions:
+    - library for GP20SL sensor available (not included in default package)
+
+v2.0.2 general:
+    - manual moved to separate, searchable webpage
+    - support for true encryption of credentials: requires MagPy 2.0.4
+    - modified the collector method: non-global stream treatment, py3.14 compatibility, removed multiple parsing
+    - modernized websocket communication and its display, quicker reaction and customizeable - give it a try
+
+
 ####v<2.0.1>, <2026-05-21> --
 
 v2.0.1 general:

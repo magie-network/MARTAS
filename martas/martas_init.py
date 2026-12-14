@@ -126,6 +126,8 @@ def main(argv):
         shutil.copytree(os.path.join(file_path, "scripts"), os.path.join(homedir, dir, "scripts"))
     if not os.path.isdir(os.path.join(homedir,dir,"web")):
         shutil.copytree(os.path.join(file_path, "web"), os.path.join(homedir, dir, "web"))
+    if not os.path.isfile(os.path.join(homedir,dir,"conf","web.cfg")):
+        shutil.copyfile(os.path.join(file_path, "conf", "web.cfg"), os.path.join(homedir, dir, "conf", "web.cfg"))
     #shutil.copyfile(os.path.join(file_path, "collector.py"), os.path.join(homedir, dir, "collector.py"))
     #shutil.copyfile(os.path.join(file_path, "acquisition.py"), os.path.join(homedir, dir, "acquisition.py"))
     #
@@ -217,7 +219,8 @@ def main(argv):
     shutil.copyfile(os.path.join(confpath, "telegram.cfg"), os.path.join(confpath, "telegram.bak"))
     shutil.copyfile(os.path.join(confpath, "threshold.cfg"), os.path.join(confpath, "threshold.bak"))
     shutil.copyfile(os.path.join(confpath, "telegrambot.cfg"), os.path.join(confpath, "telegrambot.bak"))
-    shutil.copyfile(os.path.join(confpath, "web.cfg"), os.path.join(confpath, "web.bak"))
+    if os.path.isfile(os.path.join(confpath, "web.cfg")):
+        shutil.copyfile(os.path.join(confpath, "web.cfg"), os.path.join(confpath, "web.bak"))
     shutil.copyfile(os.path.join(homedir, dir, "scripts", "cleanup.sh"), os.path.join(homedir, dir, "scripts", "cleanup.bak"))
 
     print (" ------------------------------------------- ")
@@ -250,11 +253,11 @@ def main(argv):
     print (' (please insert "none" if you do not want regular backups of the martas system)')
     print (" (press return for accepting default: {})".format(os.path.join(homedir,"backups")))
     newbackuppath = input()
-    if newstationname and not newstationname in ["NONE","none","no","n","NO","None","N"]:
+    if  newbackuppath and not newbackuppath in ["NONE","none","no","n","NO","None","N"]:
         backuppath = newbackuppath
-    elif newstationname in ["NONE","none","no","n","NO","None","N"]:
+    elif newbackuppath in ["NONE","none","no","n","NO","None","N"]:
         backuppath = ""
-    print (" -> Station ID: {}".format(stationname))
+    print (" -> Backups written to: {}".format(newbackuppath))
 
     print (" ------------------------------------------- ")
     print (" Please insert the address of the MQTT broker:")
@@ -607,6 +610,41 @@ def main(argv):
             for line in runscript:
                 fout.write(line+"\n")
 
+        print(" Creating the MARTAS systemd user unit")
+        systemd_user_dir = os.path.join(homedir, ".config", "systemd", "user")
+        os.makedirs(systemd_user_dir, exist_ok=True)
+
+        # Pfad zum bin-Verzeichnis des aktuellen Python-Interpreters (deckt venv/conda ab)
+        python_bin_dir = os.path.dirname(sys.executable)
+        cfg_file = os.path.join(confpath, "martas.cfg")
+        work_dir = os.path.join(homedir, dir)
+
+        service_lines = [
+            "[Unit]",
+            "Description=MARTAS Data Acquisition Service",
+            "After=network-online.target",
+            "Wants=network-online.target",
+            "",
+            "[Service]",
+            "Type=simple",
+            f"WorkingDirectory={work_dir}",
+            # Setzt den PATH der virtuellen Umgebung, damit 'acquisition' direkt gefunden wird
+            f'Environment="PATH={python_bin_dir}:/usr/local/bin:/usr/bin:/bin"',
+            f"ExecStart={os.path.join(python_bin_dir, 'acquisition')} -m {cfg_file}",
+            "Restart=always",
+            "RestartSec=10",
+            "",
+            "[Install]",
+            "WantedBy=default.target",
+        ]
+
+        service_path = os.path.join(systemd_user_dir, "martas.service")
+        with open(service_path, "wt") as fout:
+            for line in service_lines:
+                fout.write(line + "\n")
+
+        print(f" Systemd user unit written to {service_path}")
+
         print(" ------------------------------------------- ")
         print(" Creating the MARTAS viewer")
         viewscript = []
@@ -827,16 +865,51 @@ def main(argv):
             for line in runscript:
                 fout.write(line+"\n")
 
+        print(" Creating the MARCOS systemd user unit")
+        systemd_user_dir = os.path.join(homedir, ".config", "systemd", "user")
+        os.makedirs(systemd_user_dir, exist_ok=True)
+
+        python_bin_dir = os.path.dirname(sys.executable)
+        cfg_file = os.path.join(confpath, "{}.cfg".format(marcosjob))
+        work_dir = os.path.join(homedir, dir)
+        service_name = "{}.service".format(marcosjob)
+
+        service_lines = [
+            "[Unit]",
+            f"Description=MARCOS Collector Service ({marcosjob})",
+            "After=network-online.target",
+            "#After=network-online.target mariadb.service",
+            "Wants=network-online.target",
+            "",
+            "[Service]",
+            "Type=simple",
+            f"WorkingDirectory={work_dir}",
+            f'Environment="PATH={python_bin_dir}:/usr/local/bin:/usr/bin:/bin"',
+            f"ExecStart={os.path.join(python_bin_dir, 'collector')} -m {cfg_file}",
+            "Restart=always",
+            "RestartSec=10",
+            "",
+            "[Install]",
+            "WantedBy=default.target",
+        ]
+
+        service_path = os.path.join(systemd_user_dir, service_name)
+        with open(service_path, "wt") as fout:
+            for line in service_lines:
+                fout.write(line + "\n")
+
+        print(f" Systemd user unit written to {service_path}")
+
         print(" ------------------------------------------- ")
         print(" Creating the MARCOS viewer")
         viewscript = []
         viewscript.append("#! /bin/bash")
         viewscript.append("# MARCOS viewer")
         viewscript.append("")
-        viewscript.append("pkill -f marcos_view.py")
+        viewscript.append("pkill -f martas_view.py")
         viewscript.append('cd {}'.format(os.path.join(homedir,dir,"web")))
         viewscript.append('PYTHON={}'.format(sys.executable))
-        viewscript.append('VIEW="{}"'.format(os.path.join(homedir,dir,"web","marcos_view.py")))
+        viewscript.append('VIEW="{}"'.format(os.path.join(homedir,dir,"web","martas_view.py")))
         viewscript.append("$PYTHON $VIEW")
         viewscript.append("xdg-open http://127.0.0.1:8050")
         with open(os.path.join(homedir, dir, "marcos_view"), "wt") as fout:
@@ -967,6 +1040,8 @@ def main(argv):
                     }
     if mqttcred:
         replacedict["#mqttcred  :  shortcut"] = "mqttcred  :  {}".format(mqttcred)
+    if mqttcred:
+        replacedict["#mqttcredentials  :  shortcut"] = "mqttcredentials  :  {}".format(mqttcred)
     if mqttcert:
         replacedict["#mqttcert  :  /path/to/ca.crt"] = "mqttcert  :  {}".format(mqttcert)
     if pskcredentials:
@@ -998,8 +1073,11 @@ def main(argv):
         files_to_change["downloadconf"] = {"source": os.path.join(confpath, "download-source.bak"),
                                            "dest": os.path.join(confpath, "download-{}.cfg".format(jobname))}
         replacedict["homedirectory"] = 'marcos'
-        files_to_change["webconf"] = {"source" : os.path.join(confpath, "web.bak") ,
+        try:
+            files_to_change["webconf"] = {"source" : os.path.join(confpath, "web.bak") ,
                                         "dest" : os.path.join(confpath, "web.cfg") }
+        except:
+            pass
         # file for which replacements will happen and new names
     files_to_change["skeletonlogrotate"] = {"source": os.path.join(homedir, dir, "logrotate", "skeleton.logrotate"),
                               "dest": os.path.join(homedir, dir, "logrotate", "{}.logrotate".format(jobname))}
@@ -1039,6 +1117,8 @@ def main(argv):
     if initjob == "MARTAS":
         print("- update sensors.cfg and add your connected sensors in {}".format(os.path.join(homedir,dir,"conf")))
         print("- eventually update your sensors initialization script if required")
+        print("- you might want to add job restarts after rebooting into crontab:")
+        print("  @reboot sleep 60 && bash -i /jobpath/runmartas.sh start > /logpath/runmartas.log 2>&1")
     print("- check configuration files in {}".format(os.path.join(homedir,dir,"conf")))
     if initjob == "MARCOS":
         print("- update filter.cfg and activate filter job in crontab in case of > 1Hz data")
@@ -1047,8 +1127,8 @@ def main(argv):
         print("- your collector job will be started tonight. Please start manually with upload option:")
         print("  bash collect-{}.sh update".format(jobname))
         print("  keep running for a few minutes. This will update the meta information in your database.")
-    print("- you might want to add job restarts after rebooting into crontab:")
-    print("  @reboot sleep 60 && bash -i /jobpath/runmartas.sh start > /logpath/runmartas.log 2>&1")
+        print("- you might want to add job restarts after rebooting into crontab:")
+        print("  @reboot sleep 60 && bash -i {a}/collect.sh start > {a}/log/collect.log 2>&1".format(a=os.path.join(homedir,dir)))
     print("- you also might want to add paths to crontab PATH=/bin:/usr/bin:/usr/local/bin")
     print("  which at least is necessary if you are using 2-way comm")
 
